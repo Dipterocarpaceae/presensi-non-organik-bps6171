@@ -1,7 +1,7 @@
 <?php require 'config.php'; $u=auth('admin');
 function go($m,$to){$_SESSION['ok']=$m;header('Location: '.$to);exit;}
 function opt($v,$t,$cur){return '<option value="'.e($v).'"'.((string)$v===(string)$cur?' selected':'').'>'.$t.'</option>';}
-$RM=['magang'=>['🎓','Anak Magang','#3978d4'],'satpam'=>['💂','Satpam','#7c5cd6']];
+$RM=['magang'=>['🎓','Anak Magang','#3978d4'],'p3k'=>['🧑‍💼','P3K','#c2410c'],'satpam'=>['💂','Satpam','#7c5cd6']];
 
 // ---------- AKSI (POST) ----------
 if($_SERVER['REQUEST_METHOD']==='POST'){
@@ -11,7 +11,7 @@ if($_SERVER['REQUEST_METHOD']==='POST'){
     db()->prepare("UPDATE absensi SET approval=? WHERE id=? AND approval='pending'")->execute([$a,(int)$_POST['id']]);
     go($a==='approved'?' Pengajuan disetujui':' Pengajuan ditolak',$_SERVER['REQUEST_URI']);}
   if($a==='magang_save'||$a==='magang_add'){   // simpan jam semua sesi / hapus satu sesi / tambah sesi baru (anak magang)
-    $daftar=pengaturan()['magang_sesi'];$hapus=$_POST['hapus']??null;
+    $pr=($_POST['peran']??'')==='p3k'?'p3k':'magang';$kk=$pr==='p3k'?'p3k_sesi':'magang_sesi';$nmr=$pr==='p3k'?'P3K':'anak magang';$daftar=pengaturan()[$kk];$hapus=$_POST['hapus']??null;
     if($a==='magang_add'){
       $n=trim(preg_replace('/\s+/',' ',$_POST['nama']??''));$j=substr(trim($_POST['jam']??''),0,5);$t=$_POST['tipe']??'';$jf=substr(trim($_POST['jam_jumat']??''),0,5);   // jam khusus Jumat (opsional)
       if(!namaShiftOk($n))go('❌ Nama sesi 1–20 karakter (huruf, angka, spasi)','?page=pengaturan');
@@ -21,21 +21,22 @@ if($_SERVER['REQUEST_METHOD']==='POST'){
       if(!in_array($t,['batas','min'],true))go('❌ Pilih aturan: terlambat atau lebih awal','?page=pengaturan');
       if(slugShift($n)==='pulang'&&$t!=='min')go('❌ Sesi "Pulang" harus berjenis "lebih awal bila sebelum jam ini"','?page=pengaturan');
       foreach($daftar as $d)if(slugShift($d[0])===slugShift($n))go('❌ Sesi "'.$n.'" sudah ada','?page=pengaturan');
+      foreach(($pr==='p3k'?MAGANG:P3K_SESI) as $nl=>$vl)if(slugShift($nl)===slugShift($n)&&$vl[1]!==$t)go('❌ Sesi "'.$n.'" sudah dipakai di jadwal '.($pr==='p3k'?'anak magang':'P3K').' dengan aturan yang berbeda. Samakan aturannya (terlambat / lebih awal) atau pakai nama lain.','?page=pengaturan');   // nama sesi yang sama harus sejenis agar label & rekap tidak ambigu
       if(count($daftar)>=SESI_MAGANG_MAKS)go('❌ Maksimal '.SESI_MAGANG_MAKS.' sesi presensi','?page=pengaturan');
-      $daftar[]=[$n,$j,$t,$jf];$msg='✅ Sesi '.$n.' ditambahkan';
+      $daftar[]=[$n,$j,$t,$jf];$msg='✅ Sesi '.$n.' ditambahkan ('.$nmr.')';
     }elseif($hapus!==null){
       $idx=array_search($hapus,array_column($daftar,0),true);
       if($idx===false)go('❌ Sesi tidak ditemukan','?page=pengaturan');
       if(count($daftar)<=1)go('❌ Minimal harus ada 1 sesi presensi','?page=pengaturan');
-      array_splice($daftar,$idx,1);$msg='🗑️ Sesi '.$hapus.' dihapus';   // catatan presensi lama tidak ikut dihapus
+      array_splice($daftar,$idx,1);$msg='🗑️ Sesi '.$hapus.' dihapus ('.$nmr.')';   // catatan presensi lama tidak ikut dihapus
     }else{
       foreach($daftar as $i2=>$d){$j=substr(trim($_POST['jam_'.slugShift($d[0])]??''),0,5);
         if(!jamOk($j))go('❌ Format jam tidak valid','?page=pengaturan');
         $jf=substr(trim($_POST['jum_'.slugShift($d[0])]??''),0,5);   // jam khusus Jumat; kosong = sama dengan hari biasa
         if($jf!==''&&!jamOk($jf))go('❌ Format jam Jumat tidak valid','?page=pengaturan');
         $daftar[$i2]=[$d[0],$j,$d[2],$jf];}
-      $msg='✅ Jadwal presensi anak magang disimpan';}
-    simpanPengaturan(['magang_sesi'=>json_encode(array_values(bersihSesiMagang($daftar)),JSON_UNESCAPED_UNICODE)]);go($msg,'?page=pengaturan');}
+      $msg='✅ Jadwal presensi '.$nmr.' disimpan';}
+    simpanPengaturan([$kk=>json_encode(array_values(bersihSesiMagang($daftar)),JSON_UNESCAPED_UNICODE)]);go($msg,'?page=pengaturan');}
   if($a==='shift_save'||$a==='shift_add'){   // simpan jam semua shift / hapus satu shift / tambah shift baru
     $daftar=pengaturan()['shifts'];$hapus=$_POST['hapus']??null;
     if($a==='shift_add'){
@@ -65,9 +66,9 @@ if($_SERVER['REQUEST_METHOD']==='POST'){
     if(!ctype_digit($rad)||(int)$rad<10||(int)$rad>5000)go('❌ Radius harus berupa angka 10 – 5000 meter','?page=pengaturan');
     simpanPengaturan(['radius'=>(int)$rad]);go('✅ Radius absensi disimpan: '.(int)$rad.' m','?page=pengaturan');}
   if($a==='user_add'||$a==='user_save'){
-    $id=(int)($_POST['id']??0);$nama=trim($_POST['nama']??'');$un=trim($_POST['username']??'');$pw=$_POST['password']??'';$role=$_POST['role']??'';$jab=trim($_POST['jabatan']??'');$jab=$role==='magang'&&$jab!==''?mb_substr($jab,0,60):null;   // jabatan hanya untuk anak magang
+    $id=(int)($_POST['id']??0);$nama=trim($_POST['nama']??'');$un=trim($_POST['username']??'');$pw=$_POST['password']??'';$role=$_POST['role']??'';$jab=trim($_POST['jabatan']??'');$jab=in_array($role,ROLE_MAGANG,true)&&$jab!==''?mb_substr($jab,0,60):null;   // jabatan untuk anak magang (wajib) & P3K (opsional)
     $to=$a==='user_add'?'?page=pengguna':'?page=uedit&id='.$id;
-    if($nama===''||$un===''||!in_array($role,['admin','magang','satpam']))go('❌ Nama, username, dan peran wajib diisi',$to);
+    if($nama===''||$un===''||!in_array($role,['admin','magang','satpam','p3k']))go('❌ Nama, username, dan peran wajib diisi',$to);
     if(mb_strlen($nama)>100)go('❌ Nama maksimal 100 karakter',$to);   // batas = kapasitas kolom database
     if(mb_strlen($un)>50)go('❌ Username maksimal 50 karakter',$to);
     if($role==='magang'&&$a==='user_add'&&(string)$jab==='')go('❌ Jabatan wajib diisi untuk anak magang',$to);   // jabatan hanya untuk anak magang (wajib saat tambah); satpam & admin tidak perlu jabatan
@@ -76,7 +77,7 @@ if($_SERVER['REQUEST_METHOD']==='POST'){
       db()->prepare('INSERT INTO users(username,password,nama,role,jabatan) VALUES(?,?,?,?,?)')->execute([$un,password_hash($pw,PASSWORD_DEFAULT),$nama,$role,$jab]);
       go('✅ Pengguna ditambahkan','?page=pengguna');}
     if($id===(int)$u['id'])$role='admin'; // admin tidak bisa menurunkan perannya sendiri
-    if($role!=='magang')$jab=null;db()->prepare('UPDATE users SET username=?,nama=?,role=?,jabatan=? WHERE id=?')->execute([$un,$nama,$role,$jab,$id]);
+    if(!in_array($role,ROLE_MAGANG,true))$jab=null;db()->prepare('UPDATE users SET username=?,nama=?,role=?,jabatan=? WHERE id=?')->execute([$un,$nama,$role,$jab,$id]);
     if($pw!=='')db()->prepare('UPDATE users SET password=? WHERE id=?')->execute([password_hash($pw,PASSWORD_DEFAULT),$id]);
     if($id===(int)$u['id']){$_SESSION['u']['nama']=$nama;$_SESSION['u']['username']=$un;}
     go('✅ Perubahan disimpan','?page=pengguna');}
@@ -100,7 +101,7 @@ if($_SERVER['REQUEST_METHOD']==='POST'){
     $lat=$_POST['lat']??'';$lng=$_POST['lng']??'';$ap=$_POST['approval']??'none';$telat=0;
     if(!in_array($ap,['none','pending','approved','rejected']))$ap='none';
     if($j==='Hadir'){
-      if(!in_array($sesi,$ro==='satpam'?SESI_SATPAM:array_merge(SESI_MAGANG,SESI_LAPORAN),true))go('❌ Sesi tidak sesuai dengan peran pengguna',$to);
+      if(!in_array($sesi,$ro==='satpam'?SESI_SATPAM:array_merge(sesiRole($ro),SESI_LAPORAN),true))go('❌ Sesi tidak sesuai dengan peran pengguna',$to);
       if($m=cekTeks($tl,'Keterangan terlambat / di luar lokasi / izin keluar',false))go('❌ '.$m,$to);
       $iz=null;$ket='';$telat=in_array($sesi,SESI_LAPORAN,true)?0:hitungTelat($uid,$ro,$sesi,$tgl,$jam);
       if(!is_numeric($lat)||!is_numeric($lng))$lat=$lng=null;
@@ -127,7 +128,7 @@ function tabRole($page,$r,$extra=[],$cnt=[]){
   return $h.'</div>';}
 function ada($rs,$f){foreach($rs as $r)if($r['jenis']==='Hadir'&&$f($r))return true;return false;}
 // ---------- filter & tabel anak magang ----------
-function jabatanList(){return db()->query("SELECT DISTINCT jabatan FROM users WHERE role='magang' AND jabatan IS NOT NULL AND jabatan<>'' ORDER BY jabatan")->fetchAll(PDO::FETCH_COLUMN);}
+function jabatanList($role=null){$s=db()->prepare("SELECT DISTINCT jabatan FROM users WHERE ".($role?"role=?":"role IN('magang','p3k')")." AND jabatan IS NOT NULL AND jabatan<>'' ORDER BY jabatan");$s->execute($role?[$role]:[]);return $s->fetchAll(PDO::FETCH_COLUMN);}
 function dlJabatan(){return '<datalist id="jbl">'.implode('',array_map(fn($j)=>'<option value="'.e($j).'">',jabatanList())).'</datalist>';}
 function jabOk($j,$f){return $f===''||($f==='-'?trim((string)$j)==='':(string)$j===$f);}
 function chipJab($j){return trim((string)$j)!==''?'<span class="b jb">'.e($j).'</span>':'<span class="mu">–</span>';}
@@ -136,11 +137,11 @@ function pf($rs){$f=['hadir'=>0,'izin'=>0,'telat'=>0,'luar'=>0];
   foreach($rs as $x){if($x['jenis']==='Hadir'){$f['hadir']=1;if($x['approval']!=='approved'){if($x['telat'])$f['telat']=1;if(luar($x))$f['luar']=1;}}elseif($x['jenis']==='Izin')$f['izin']=1;}
   $f['absen']=($f['hadir']||$f['izin'])?0:1;return $f;}
 function pfRec($x){return['hadir'=>(int)($x['jenis']==='Hadir'),'izin'=>(int)($x['jenis']==='Izin'),'telat'=>(int)($x['jenis']==='Hadir'&&$x['telat']),'luar'=>(int)luar($x)];}
-function barFilter($page,$extra,$jab,$f,$cnt,$absen=false){
-  $base=array_merge(['page'=>$page,'r'=>'magang'],$extra);
+function barFilter($page,$extra,$jab,$f,$cnt,$absen=false,$role='magang'){
+  $base=array_merge(['page'=>$page,'r'=>$role],$extra);
   $h='<form method="get" class="fbar">';foreach(array_merge($base,['f'=>$f]) as $k=>$v)$h.='<input type="hidden" name="'.e($k).'" value="'.e($v).'">';
   $h.='<label>🏷️ Jabatan</label><select name="jab" onchange="this.form.submit()">'.opt('','Semua jabatan',$jab);
-  foreach(jabatanList() as $j)$h.=opt($j,e($j),$jab);
+  foreach(jabatanList($role) as $j)$h.=opt($j,e($j),$jab);
   $h.=opt('-','(Tanpa jabatan)',$jab).'</select></form><div class="stats fchips">';
   $ch=['all'=>['👥','Semua'],'hadir'=>['✅','Kehadiran'],'izin'=>['📝','Ijin'],'telat'=>['⏰','Keterlambatan'],'luar'=>['📍','Di Luar Lokasi']];if($absen)$ch['absen']=['➖','Belum / Tidak Hadir'];
   foreach($ch as $k=>[$i,$l])$h.='<a class="'.($f===$k?'on':'').'" href="'.e('?'.http_build_query(array_merge($base,['jab'=>$jab,'f'=>$k]))).'"><i>'.$i.'</i><b>'.(int)($cnt[$k]??0).'</b>'.$l.'</a>';
@@ -151,13 +152,13 @@ function tabelPengajuan($rows,$aksi){
   echo '<div class="tw"><table class="rw tb"><tr><th>Tanggal</th><th>Jam</th><th>Nama</th><th>Jabatan</th><th>Pengajuan</th><th>Alasan</th><th>Lokasi</th><th>'.($aksi?'Aksi':'Hasil').'</th></tr>';
   foreach($rows as $x){
     $lk=$x['jenis']==='Hadir'&&$x['lat']?'<a target="_blank" href="https://maps.google.com/?q='.e($x['lat']).','.e($x['lng']).'">📍 '.round(jarakM((float)$x['lat'],(float)$x['lng'],KANTOR['lat'],KANTOR['lng'])).' m</a>':'<span class="mu">–</span>';
-    echo '<tr><td><b>'.tglId($x['tanggal']).'</b></td><td>'.substr($x['jam'],0,5).'</td><td><b>'.e($x['nama']).'</b></td><td>'.chipJab($x['jabatan']).'</td><td><span class="b wa">'.e(labelPengajuan($x)).'</span></td><td class="al">'.e($x['jenis']==='Izin'?$x['keterangan']:$x['izin_terlambat']).'</td><td>'.$lk.'</td><td class="aks">';
+    echo '<tr><td><b>'.tglId($x['tanggal']).'</b></td><td>'.substr($x['jam'],0,5).'</td><td><b>'.e($x['nama']).'</b>'.($x['role']==='p3k'?' <span class="b pk">P3K</span>':'').'</td><td>'.chipJab($x['jabatan']).'</td><td><span class="b wa">'.e(labelPengajuan($x)).'</span></td><td class="al">'.e($x['jenis']==='Izin'?$x['keterangan']:$x['izin_terlambat']).'</td><td>'.$lk.'</td><td class="aks">';
     if($aksi)echo '<form method="post" class="row nowrap">'.csrf().'<input type="hidden" name="id" value="'.(int)$x['id'].'"><button class="ok sm" name="aksi" value="approved">✔ Setujui</button><button class="no sm" name="aksi" value="rejected">✖ Tolak</button></form>';
     else echo chipAp($x['approval']);
     echo ' <a class="act" href="?page=edit&id='.(int)$x['id'].'">✏️ Edit</a></td></tr>';}
   echo '</table></div>';}
 function kartu($r){
-  $m=$r['role']==='satpam'?'satpam':'magang';
+  $m=$r['role'];
   echo '<div class="req t-'.$m.'"><div class="rh"><b>'.e($r['nama']).'</b><span class="mu">'.tglId($r['tanggal']).' · '.substr($r['jam'],0,5).'</span><a class="act" href="?page=edit&id='.(int)$r['id'].'">✏️ Edit</a></div>';
   echo '<div class="row"><span class="b wa">'.e(labelPengajuan($r)).'</span>';
   if($r['jenis']==='Hadir')echo '<span class="b mu">'.e(lblSesi($r['sesi'])).' · '.substr($r['jam'],0,5).'</span>';
@@ -168,10 +169,10 @@ function kartu($r){
 
 // ---------- data umum ----------
 $pend=db()->query("SELECT a.*,u.nama,u.role,u.jabatan FROM absensi a JOIN users u ON u.id=a.user_id WHERE a.approval='pending' ORDER BY a.id")->fetchAll();
-$pc=['magang'=>0,'satpam'=>0,'keluar'=>0];foreach($pend as $x){if($x['sesi']==='Laporan Keluar')$pc['keluar']++;else $pc[$x['role']]=($pc[$x['role']]??0)+1;}
+$pc=['magang'=>0,'p3k'=>0,'satpam'=>0,'keluar'=>0];foreach($pend as $x){if($x['sesi']==='Laporan Keluar')$pc['keluar']++;else $pc[$x['role']]=($pc[$x['role']]??0)+1;}
 $page=$_GET['page']??'home';
 if(!in_array($page,['home','pengajuan','harian','rekap','detail','lokasi','pengguna','edit','uedit','ekspor','pengaturan']))$page='home';
-$r=in_array($_GET['r']??'',['magang','satpam','keluar'])?$_GET['r']:'magang';
+$r=in_array($_GET['r']??'',['magang','p3k','satpam','keluar'])?$_GET['r']:'magang';
 if($r==='keluar'&&($_GET['page']??'')!=='pengajuan')$r='magang';   // tab izin keluar hanya ada di halaman pengajuan
 $back=$page==='home'?null:(['detail'=>'?page=rekap&r='.($_GET['r']??'magang'),'uedit'=>'?page=pengguna','edit'=>'javascript:history.back()'][$page]??'?');
 head('Admin',$u,$back);
@@ -181,28 +182,28 @@ if($page==='home'){
   $today=date('Y-m-d');
   $us=db()->query("SELECT id,role FROM users WHERE role<>'admin'")->fetchAll();$by=[];
   foreach(db()->query("SELECT * FROM absensi WHERE tanggal='$today'")->fetchAll() as $x)$by[$x['user_id']][]=$x;
-  $cnt=['hadir'=>0,'telat'=>0,'luar'=>0,'izin'=>0,'tidak'=>0,'belum'=>0];$sdh=['magang'=>[0,0],'satpam'=>[0,0]];
+  $cnt=['hadir'=>0,'telat'=>0,'luar'=>0,'izin'=>0,'tidak'=>0,'belum'=>0];$sdh=['magang'=>[0,0],'p3k'=>[0,0],'satpam'=>[0,0]];
   foreach($us as $x){$k=kategori(harian($by[$x['id']]??[]));$cnt[$k]++;$sdh[$x['role']][1]++;if($k!=='belum')$sdh[$x['role']][0]++;}
-  if($pend)echo '<a class="banner" href="?page=pengajuan&r='.($pc['magang']?'magang':($pc['satpam']?'satpam':'keluar')).'">⏳ '.count($pend).' pengajuan menunggu persetujuan — klik untuk proses</a>';
+  if($pend)echo '<a class="banner" href="?page=pengajuan&r='.($pc['magang']?'magang':($pc['p3k']?'p3k':($pc['satpam']?'satpam':'keluar'))).'">⏳ '.count($pend).' pengajuan menunggu persetujuan — klik untuk proses</a>';
   echo '<div class="card"><h2>📅 Ringkasan Hari Ini <span class="mu">'.tglId($today,true).'</span></h2><div class="stats">';
   foreach([['✅','Hadir','hadir'],['⏰','Terlambat','telat'],['📍','Di Luar Lokasi','luar'],['📝','Izin','izin'],['❌','Tidak Hadir','tidak'],['➖','Belum Presensi','belum']] as [$i,$l,$k])echo '<div><i>'.$i.'</i><b>'.$cnt[$k].'</b>'.$l.'</div>';
   echo '</div></div>';
-  echo '<div class="secgrid"><div><h3 class="sect"><b>Approver</b></h3><div class="menu adm">'.ac('?page=pengajuan&r=magang','🎓','Anak Magang','Terlambat, di luar lokasi & ijin',$RM['magang'][2],$pc['magang']).ac('?page=pengajuan&r=satpam','💂','Satpam','Laporan terlambat & ijin',$RM['satpam'][2],$pc['satpam']).ac('?page=pengajuan&r=keluar','🚪','Izin Keluar di Jam Kerja','Khusus anak magang · terpisah','#0e9aa7',$pc['keluar']).'</div></div>';
-  echo '<div><h3 class="sect"><b>Presensi Harian</b></h3><div class="menu adm">'.ac('?page=harian&r=magang','🗓️','Presensi Anak Magang',$sdh['magang'][0].' dari '.$sdh['magang'][1].' sudah presensi',$RM['magang'][2]).ac('?page=harian&r=satpam','🗓️','Presensi Satpam',$sdh['satpam'][0].' dari '.$sdh['satpam'][1].' sudah presensi',$RM['satpam'][2]).'</div></div>';
-  echo '<div><h3 class="sect"><b>Rekap Bulanan</b></h3><div class="menu adm">'.ac('?page=rekap&r=magang','📊','Rekap Anak Magang',namaBulan(date('Y-m')),$RM['magang'][2]).ac('?page=rekap&r=satpam','📊','Rekap Satpam',namaBulan(date('Y-m')),$RM['satpam'][2]).ac('?page=ekspor','📥','Unduh Data Excel','4 jenis unduhan Excel','#16a34a').'</div></div>';
+  echo '<div class="secgrid"><div><h3 class="sect"><b>Approver</b></h3><div class="menu adm">'.ac('?page=pengajuan&r=magang','🎓','Anak Magang','Terlambat, di luar lokasi & ijin',$RM['magang'][2],$pc['magang']).ac('?page=pengajuan&r=p3k','🧑‍💼','P3K','Terlambat, di luar lokasi & ijin',$RM['p3k'][2],$pc['p3k']).ac('?page=pengajuan&r=satpam','💂','Satpam','Laporan terlambat & ijin',$RM['satpam'][2],$pc['satpam']).ac('?page=pengajuan&r=keluar','🚪','Izin Keluar di Jam Kerja','Anak magang & P3K · terpisah','#0e9aa7',$pc['keluar']).'</div></div>';
+  echo '<div><h3 class="sect"><b>Presensi Harian</b></h3><div class="menu adm">'.ac('?page=harian&r=magang','🗓️','Presensi Anak Magang',$sdh['magang'][0].' dari '.$sdh['magang'][1].' sudah presensi',$RM['magang'][2]).ac('?page=harian&r=p3k','🗓️','Presensi P3K',$sdh['p3k'][0].' dari '.$sdh['p3k'][1].' sudah presensi',$RM['p3k'][2]).ac('?page=harian&r=satpam','🗓️','Presensi Satpam',$sdh['satpam'][0].' dari '.$sdh['satpam'][1].' sudah presensi',$RM['satpam'][2]).'</div></div>';
+  echo '<div><h3 class="sect"><b>Rekap Bulanan</b></h3><div class="menu adm">'.ac('?page=rekap&r=magang','📊','Rekap Anak Magang',namaBulan(date('Y-m')),$RM['magang'][2]).ac('?page=rekap&r=p3k','📊','Rekap P3K',namaBulan(date('Y-m')),$RM['p3k'][2]).ac('?page=rekap&r=satpam','📊','Rekap Satpam',namaBulan(date('Y-m')),$RM['satpam'][2]).ac('?page=ekspor','📥','Unduh Data Excel','6 jenis unduhan Excel','#16a34a').'</div></div>';
   echo '<div><h3 class="sect"><b>Kelola</b></h3><div class="menu adm">'.ac('?page=pengguna','👥','Pengguna',db()->query('SELECT COUNT(*) FROM users')->fetchColumn().' akun terdaftar','#0e9aa7').ac('?page=pengaturan','⚙️','Pengaturan Waktu Presensi','Jadwal magang, shift satpam & radius','#64748b').ac('?page=lokasi','🗺️','Monitoring Lokasi','Peta seluruh presensi','#e0892f').'</div></div></div>';
 
 // ===================== PENGAJUAN =====================
 }elseif($page==='pengajuan'){
-  if($r==='magang'){
+  if(in_array($r,ROLE_MAGANG,true)){
   $jab=$_GET['jab']??'';$f=$_GET['f']??'all';if(!in_array($f,['all','hadir','izin','telat','luar']))$f='all';
-  $ls=array_values(array_filter($pend,fn($x)=>$x['role']==='magang'&&$x['sesi']!=='Laporan Keluar'&&jabOk($x['jabatan'],$jab)));
-  $his=array_values(array_filter(db()->query("SELECT a.*,u.nama,u.role,u.jabatan FROM absensi a JOIN users u ON u.id=a.user_id WHERE u.role='magang' AND COALESCE(a.sesi,'')<>'Laporan Keluar' AND a.approval IN('approved','rejected') ORDER BY a.id DESC LIMIT 300")->fetchAll(),fn($x)=>jabOk($x['jabatan'],$jab)));
+  $ls=array_values(array_filter($pend,fn($x)=>$x['role']===$r&&$x['sesi']!=='Laporan Keluar'&&jabOk($x['jabatan'],$jab)));
+  $his=array_values(array_filter(db()->query("SELECT a.*,u.nama,u.role,u.jabatan FROM absensi a JOIN users u ON u.id=a.user_id WHERE u.role='$r' AND COALESCE(a.sesi,'')<>'Laporan Keluar' AND a.approval IN('approved','rejected') ORDER BY a.id DESC LIMIT 300")->fetchAll(),fn($x)=>jabOk($x['jabatan'],$jab)));
   $cnt=['all'=>0,'hadir'=>0,'izin'=>0,'telat'=>0,'luar'=>0];foreach($ls as $x){$cnt['all']++;foreach(pfRec($x) as $k=>$v)if($v)$cnt[$k]++;}
   $pass=fn($x)=>$f==='all'||pfRec($x)[$f];$ls=array_values(array_filter($ls,$pass));$his=array_slice(array_values(array_filter($his,$pass)),0,25);
   echo tabRole('pengajuan',$r,[],$pc);
-  echo '<div class="card t-magang"><h2>🎓 Anak Magang</h2>'.barFilter('pengajuan',[],$jab,$f,$cnt).'</div>';
-  echo '<div class="card t-magang"><h2>⏳ Menunggu Persetujuan<span class="cnt">'.count($ls).'</span></h2>';tabelPengajuan($ls,true);echo '</div>';
+  echo '<div class="card t-'.$r.'"><h2>'.$RM[$r][0].' '.e($RM[$r][1]).'</h2>'.barFilter('pengajuan',[],$jab,$f,$cnt,false,$r).'</div>';
+  echo '<div class="card t-'.$r.'"><h2>⏳ Menunggu Persetujuan<span class="cnt">'.count($ls).'</span></h2>';tabelPengajuan($ls,true);echo '</div>';
   echo '<div class="card"><h2>🕘 Sudah Diproses <span class="mu">(25 terakhir)</span></h2>';tabelPengajuan($his,false);echo '</div>';
   }elseif($r==='keluar'){
   $jab=$_GET['jab']??'';
@@ -234,26 +235,26 @@ if($page==='home'){
   }
 // ===================== PRESENSI HARIAN =====================
 }elseif($page==='harian'){
-  if($r==='magang'){
+  if(in_array($r,ROLE_MAGANG,true)){
   $tgl=tglOk($_GET['tgl']??'');$jab=$_GET['jab']??'';$f=$_GET['f']??'all';if(!in_array($f,['all','hadir','izin','telat','luar','absen']))$f='all';
-  $us=db()->query("SELECT id,nama,jabatan FROM users WHERE role='magang' ORDER BY nama")->fetchAll();
-  $q=db()->prepare("SELECT a.* FROM absensi a JOIN users u ON u.id=a.user_id WHERE u.role='magang' AND a.tanggal=? ORDER BY a.jam");$q->execute([$tgl]);
+  $us=db()->query("SELECT id,nama,jabatan FROM users WHERE role='$r' ORDER BY nama")->fetchAll();
+  $q=db()->prepare("SELECT a.* FROM absensi a JOIN users u ON u.id=a.user_id WHERE u.role=? AND a.tanggal=? ORDER BY a.jam");$q->execute([$r,$tgl]);
   $by=[];foreach($q->fetchAll() as $x)$by[$x['user_id']][]=$x;
   $rows=[];$cnt=['all'=>0,'hadir'=>0,'izin'=>0,'telat'=>0,'luar'=>0,'absen'=>0];
   foreach($us as $x){if(!jabOk($x['jabatan'],$jab))continue;$rs=$by[$x['id']]??[];$fl=pf($rs);$cnt['all']++;foreach($fl as $k=>$v)if($v)$cnt[$k]++;if($f==='all'||$fl[$f])$rows[]=[$x,$rs];}
   $add=fn($uid,$sesi)=>'<a class="act" title="Tambah manual" href="?page=edit&id=0&uid='.(int)$uid.'&tgl='.e($tgl).'&sesi='.urlencode($sesi).'">＋ tambah</a>';
   echo tabRole('harian',$r,['tgl'=>$tgl]);
-  echo '<div class="card t-magang"><h2>🗓️ Presensi Anak Magang</h2>'.navTanggal($tgl,'tgl',['page'=>'harian','r'=>'magang','jab'=>$jab,'f'=>$f]).barFilter('harian',['tgl'=>$tgl],$jab,$f,$cnt,true);
+  echo '<div class="card t-'.$r.'"><h2>🗓️ Presensi '.e($RM[$r][1]).'</h2>'.navTanggal($tgl,'tgl',['page'=>'harian','r'=>$r,'jab'=>$jab,'f'=>$f]).barFilter('harian',['tgl'=>$tgl],$jab,$f,$cnt,true,$r);
   if(!$rows)echo '<div class="empty"><div class="mas">📭</div><p class="mu">Tidak ada data untuk filter ini.</p></div>';
   else{
-    echo '<div class="tw"><table class="rw tb"><tr><th>Nama</th><th>Jabatan</th><th>Status</th>'.implode('',array_map(fn($z)=>'<th>'.e(lblSesi($z)).'</th>',SESI_MAGANG)).'<th>Laporan Keluar / Masuk</th><th>Pengajuan</th><th></th></tr>';
+    echo '<div class="tw"><table class="rw tb"><tr><th>Nama</th><th>Jabatan</th><th>Status</th>'.implode('',array_map(fn($z)=>'<th>'.e(lblSesi($z)).'</th>',sesiRole($r))).'<th>Laporan Keluar / Masuk</th><th>Pengajuan</th><th></th></tr>';
     foreach($rows as [$x,$rs]){[$st,$c,$i]=harian($rs);
       echo '<tr><td><b>'.e($x['nama']).'</b></td><td>'.chipJab($x['jabatan']).'</td><td><span class="b '.$c.'">'.$i.' '.e($st).'</span>';
       foreach($rs as $z)if($z['jenis']!=='Hadir')echo ' <a class="act" href="?page=edit&id='.(int)$z['id'].'">✏️</a>';
       if(!$rs)echo '<div><a class="act" href="?page=edit&id=0&uid='.(int)$x['id'].'&tgl='.e($tgl).'&jenis=Izin">＋ catat ijin / tidak hadir</a></div>';
       echo '</td>';
-      foreach(SESI_MAGANG as $s)echo '<td>'.(ada($rs,fn($z)=>$z['sesi']===$s)?selJam($rs,$s,true):$add($x['id'],$s)).'</td>';
-      echo '<td>'.selLaporan($rs,true).'</td><td>'.selPengajuan($rs).'</td><td class="aks"><a class="btn sm" href="?page=detail&uid='.(int)$x['id'].'&r=magang&bln='.substr($tgl,0,7).'">Detail ›</a></td></tr>';}
+      foreach(sesiRole($r) as $s)echo '<td>'.(ada($rs,fn($z)=>$z['sesi']===$s)?selJam($rs,$s,true):$add($x['id'],$s)).'</td>';
+      echo '<td>'.selLaporan($rs,true).'</td><td>'.selPengajuan($rs).'</td><td class="aks"><a class="btn sm" href="?page=detail&uid='.(int)$x['id'].'&r='.$r.'&bln='.substr($tgl,0,7).'">Detail ›</a></td></tr>';}
     echo '</table></div>';}
   echo '</div>';
   }else{
@@ -275,7 +276,7 @@ if($page==='home'){
     if($r==='satpam'){
       echo '<div class="chip"><small>Jam Masuk (Shift)</small>'.(ada($rs,fn($z)=>isset(SHIFT[$z['sesi']]))?selShift($rs,true):$add($x['id'],array_key_first(SHIFT))).'</div>';
       echo '<div class="chip"><small>Jam Pulang</small>'.(ada($rs,fn($z)=>$z['sesi']==='Pulang')?selJam($rs,'Pulang',true):$add($x['id'],'Pulang')).'</div>';
-    }else{foreach(SESI_MAGANG as $s)echo '<div class="chip"><small>'.e(lblSesi($s)).'</small>'.(ada($rs,fn($z)=>$z['sesi']===$s)?selJam($rs,$s,true):$add($x['id'],$s)).'</div>';
+    }else{foreach(sesiRole($r) as $s)echo '<div class="chip"><small>'.e(lblSesi($s)).'</small>'.(ada($rs,fn($z)=>$z['sesi']===$s)?selJam($rs,$s,true):$add($x['id'],$s)).'</div>';
       if(ada($rs,fn($z)=>in_array($z['sesi'],SESI_LAPORAN,true)))echo '<div class="chip"><small>Laporan Keluar / Masuk</small>'.selLaporan($rs,true).'</div>';}
     echo '</div>';
     foreach($rs as $z)if($z['jenis']!=='Hadir')echo '<div class="note">'.($z['jenis']==='Izin'?'Ijin '.e($z['jenis_izin']):'Tidak Hadir'.($z['keterangan']?': '.e($z['keterangan']):'')).' <a class="act" href="?page=edit&id='.(int)$z['id'].'">✏️ Edit</a></div>';
@@ -288,22 +289,22 @@ if($page==='home'){
   }
 // ===================== REKAP BULANAN =====================
 }elseif($page==='rekap'){
-  if($r==='magang'){
+  if(in_array($r,ROLE_MAGANG,true)){
   $bln=bulanOk($_GET['bln']??'');$jab=$_GET['jab']??'';$f=$_GET['f']??'all';if(!in_array($f,['all','hadir','izin','telat','luar']))$f='all';
-  $rb=array_values(array_filter(rekapBulan($bln,'magang'),fn($x)=>jabOk($x['jabatan'],$jab)));
+  $rb=array_values(array_filter(rekapBulan($bln,$r),fn($x)=>jabOk($x['jabatan'],$jab)));
   $fl=fn($x)=>['hadir'=>$x['hadir']>0,'izin'=>$x['izin']>0,'telat'=>array_sum($x['per'])>0,'luar'=>$x['lu']>0];
   $cnt=['all'=>count($rb),'hadir'=>0,'izin'=>0,'telat'=>0,'luar'=>0];foreach($rb as $x)foreach($fl($x) as $k=>$v)if($v)$cnt[$k]++;
   $rb=array_values(array_filter($rb,fn($x)=>$f==='all'||$fl($x)[$f]));
   $tt=totalRekap($rb);
   echo tabRole('rekap',$r,['bln'=>$bln]);
-  echo '<div class="card t-magang"><h2>📊 Rekap Anak Magang — '.e(namaBulan($bln)).'</h2>'.navBulan($bln,['page'=>'rekap','r'=>'magang','jab'=>$jab,'f'=>$f]);kotakBulan($tt,'magang');
+  echo '<div class="card t-'.$r.'"><h2>📊 Rekap '.e($RM[$r][1]).' — '.e(namaBulan($bln)).'</h2>'.navBulan($bln,['page'=>'rekap','r'=>$r,'jab'=>$jab,'f'=>$f]);kotakBulan($tt,$r);
   echo '</div>';
-  echo '<div class="card"><h2>👤 Rekap Per Orang</h2>'.barFilter('rekap',['bln'=>$bln],$jab,$f,$cnt);
+  echo '<div class="card"><h2>👤 Rekap Per Orang</h2>'.barFilter('rekap',['bln'=>$bln],$jab,$f,$cnt,false,$r);
   if(!$rb)echo '<div class="empty"><div class="mas">📭</div><p class="mu">Tidak ada data untuk filter ini.</p></div>';
   else{
-    echo '<div class="tw"><table class="rw tb"><tr><th>Nama</th><th>Jabatan</th><th>Hadir</th><th>Izin</th><th>Tidak Hadir</th>'.implode('',array_map(fn($z)=>'<th>'.e(kolTelat($z)).'</th>',SESI_MAGANG)).'<th>Di Luar Lokasi</th><th></th></tr>';
-    foreach($rb as $x)echo '<tr><td><b>'.e($x['nama']).'</b><div class="mu">@'.e($x['username']).'</div></td><td>'.chipJab($x['jabatan']).'</td><td><span class="b ok">'.$x['hadir'].' hari</span></td><td><span class="b '.($x['izin']?'wa':'ok').'">'.$x['izin'].' hari</span></td><td><span class="b '.($x['tidak']?'no':'ok').'">'.$x['tidak'].' hari</span></td>'.implode('',array_map(fn($z)=>'<td><span class="b '.(($x['per'][$z]??0)?'no':'ok').'">'.(int)($x['per'][$z]??0).'×</span></td>',SESI_MAGANG)).'<td><span class="b '.($x['lu']?'no':'ok').'">'.$x['lu'].'×</span></td>'
-      .'<td class="aks"><a class="btn sm" href="?page=detail&uid='.(int)$x['id'].'&r=magang&bln='.$bln.'">Detail ›</a></td></tr>';
+    echo '<div class="tw"><table class="rw tb"><tr><th>Nama</th><th>Jabatan</th><th>Hadir</th><th>Izin</th><th>Tidak Hadir</th>'.implode('',array_map(fn($z)=>'<th>'.e(kolTelat($z)).'</th>',sesiRole($r))).'<th>Di Luar Lokasi</th><th></th></tr>';
+    foreach($rb as $x)echo '<tr><td><b>'.e($x['nama']).'</b><div class="mu">@'.e($x['username']).'</div></td><td>'.chipJab($x['jabatan']).'</td><td><span class="b ok">'.$x['hadir'].' hari</span></td><td><span class="b '.($x['izin']?'wa':'ok').'">'.$x['izin'].' hari</span></td><td><span class="b '.($x['tidak']?'no':'ok').'">'.$x['tidak'].' hari</span></td>'.implode('',array_map(fn($z)=>'<td><span class="b '.(($x['per'][$z]??0)?'no':'ok').'">'.(int)($x['per'][$z]??0).'×</span></td>',sesiRole($r))).'<td><span class="b '.($x['lu']?'no':'ok').'">'.$x['lu'].'×</span></td>'
+      .'<td class="aks"><a class="btn sm" href="?page=detail&uid='.(int)$x['id'].'&r='.$r.'&bln='.$bln.'">Detail ›</a></td></tr>';
     echo '</table></div>';}
   echo '<p class="mu">Hadir / Izin / Tidak Hadir dihitung <b>per hari</b>. Terlambat dan Di Luar Lokasi dihitung <b>per kejadian</b>; yang sudah <b>disetujui admin tidak dihitung terlambat</b>.</p></div>';
   }else{
@@ -328,14 +329,14 @@ if($page==='home'){
   if(!$x)echo '<div class="card"><p>Pengguna tidak ditemukan.</p></div>';
   else{
     $rb=rekapBulan($bln,null,$uid)[$uid];
-    echo '<div class="card person t-'.$x['role'].'"><div class="row between nowrap"><div><h2 style="margin:0">'.$RM[$x['role']][0].' '.e($x['nama']).'</h2><span class="mu">@'.e($x['username']).' · '.$RM[$x['role']][1].($x['role']==='magang'&&$x['jabatan']?' · '.e($x['jabatan']):'').'</span></div><div class="row"><a class="btn g sm" href="?page=uedit&id='.$uid.'">✏️ Edit Pengguna</a></div></div></div>';
+    echo '<div class="card person t-'.$x['role'].'"><div class="row between nowrap"><div><h2 style="margin:0">'.$RM[$x['role']][0].' '.e($x['nama']).'</h2><span class="mu">@'.e($x['username']).' · '.$RM[$x['role']][1].(in_array($x['role'],ROLE_MAGANG,true)&&$x['jabatan']?' · '.e($x['jabatan']):'').'</span></div><div class="row"><a class="btn g sm" href="?page=uedit&id='.$uid.'">✏️ Edit Pengguna</a></div></div></div>';
     echo '<div class="card"><h2>📊 Rekap '.e(namaBulan($bln)).'</h2>'.navBulan($bln,['page'=>'detail','uid'=>$uid,'r'=>$x['role']]);kotakBulan($rb,$x['role']);echo '</div>';
     $s=db()->prepare('SELECT * FROM absensi WHERE user_id=? AND tanggal BETWEEN ? AND ? ORDER BY tanggal DESC,jam');$s->execute([$uid,$bln.'-01',date('Y-m-t',strtotime($bln.'-01'))]);
     echo '<div class="card"><div class="row between"><h2 style="margin:0">🗓️ Riwayat Harian</h2><a class="btn sm" href="?page=edit&id=0&uid='.$uid.'&tgl='.date('Y-m-d').'">＋ Tambah Presensi</a></div>';riwayatHarian($s->fetchAll(),$x['role'],true);echo '</div>';}
 
 // ===================== MONITORING LOKASI =====================
 }elseif($page==='lokasi'){
-  $tgl=tglOk($_GET['tgl']??'');$rr=in_array($_GET['r']??'',['satpam','magang'])?$_GET['r']:'';
+  $tgl=tglOk($_GET['tgl']??'');$rr=in_array($_GET['r']??'',['satpam','magang','p3k'])?$_GET['r']:'';
   $L=fn($a)=>e('?'.http_build_query(array_merge(['page'=>'lokasi','tgl'=>$tgl,'r'=>$rr],$a)));
   $q=db()->prepare("SELECT a.*,u.nama,u.role FROM absensi a JOIN users u ON u.id=a.user_id WHERE a.tanggal=? AND a.lat IS NOT NULL AND u.role<>'admin'".($rr?' AND u.role=?':'')." ORDER BY a.jam");
   $q->execute($rr?[$tgl,$rr]:[$tgl]);$ls=$q->fetchAll();
@@ -345,13 +346,13 @@ if($page==='home'){
     $pts[]=['i'=>count($pts),'u'=>$id,'c'=>$wr[$id],'n'=>$x['nama'],'s'=>lblSesi($x['sesi']),'j'=>substr($x['jam'],0,5),'lat'=>(float)$x['lat'],'lng'=>(float)$x['lng']];}
   $belum=array_filter($semua,fn($x)=>!isset($wr[(int)$x['id']]));
   echo '<div class="card"><h2>🗺️ Monitoring Lokasi Presensi</h2>'.navTanggal($tgl,'tgl',['page'=>'lokasi','r'=>$rr]);
-  echo '<div class="row tabs">';foreach([''=>'👥 Semua','magang'=>'🎓 Anak Magang','satpam'=>'💂 Satpam'] as $k=>$t)echo '<a class="'.($rr===(string)$k?'on':'').'" href="'.$L(['r'=>$k]).'">'.$t.'</a>';echo '</div>';
+  echo '<div class="row tabs">';foreach([''=>'👥 Semua','magang'=>'🎓 Anak Magang','p3k'=>'🧑‍💼 P3K','satpam'=>'💂 Satpam'] as $k=>$t)echo '<a class="'.($rr===(string)$k?'on':'').'" href="'.$L(['r'=>$k]).'">'.$t.'</a>';echo '</div>';
   echo '<div id="map" data-lat="'.KANTOR['lat'].'" data-lng="'.KANTOR['lng'].'" data-r="'.RADIUS_M.'" data-n="'.e(KANTOR['nama']).'"></div><script type="application/json" id="pts">'.json_encode($pts,JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT|JSON_UNESCAPED_UNICODE).'</script>';
   echo '<p class="mu">Lingkaran = radius '.RADIUS_M.' m dari '.e(KANTOR['nama']).'. Titik besar = presensi terakhir tiap orang; garis putus-putus = urutan perpindahan. Klik baris di bawah untuk memusatkan peta.</p>';
   if($pts){
     echo '<div class="tw"><table class="lk stk"><tr><th>Nama</th><th>Sesi</th><th>Jam</th><th>Status</th><th>Lokasi</th></tr>';
     foreach($ls as $n=>$x){[$st,$c,$i]=status($x);
-      echo '<tr data-pt="'.$n.'" style="cursor:pointer"><td data-l="Nama"><span class="dot" style="background:'.e($wr[(int)$x['user_id']]).'"></span><b>'.e($x['nama']).'</b> <span class="mu">'.($x['role']==='satpam'?'💂':'🎓').'</span></td><td data-l="Sesi">'.e(lblSesi($x['sesi'])).'</td><td data-l="Jam">'.substr($x['jam'],0,5).'</td>'
+      echo '<tr data-pt="'.$n.'" style="cursor:pointer"><td data-l="Nama"><span class="dot" style="background:'.e($wr[(int)$x['user_id']]).'"></span><b>'.e($x['nama']).'</b> <span class="mu">'.ikonRole($x['role']).'</span></td><td data-l="Sesi">'.e(lblSesi($x['sesi'])).'</td><td data-l="Jam">'.substr($x['jam'],0,5).'</td>'
         .'<td data-l="Status"><span class="b '.$c.'">'.$i.' '.e($st).'</span></td><td data-l="Lokasi"><a target="_blank" href="https://maps.google.com/?q='.e($x['lat']).','.e($x['lng']).'">📍 '.e($x['lat']).', '.e($x['lng']).'</a> <span class="mu">· '.round(jarakM((float)$x['lat'],(float)$x['lng'],KANTOR['lat'],KANTOR['lng'])).' m</span></td></tr>';}
     echo '</table></div>';
   }else echo '<div class="empty"><div class="mas">🗺️</div><p class="mu">Belum ada lokasi presensi pada tanggal ini.</p></div>';
@@ -362,8 +363,10 @@ if($page==='home'){
 }elseif($page==='ekspor'){
   $unduh=[
    ['rekap_magang','🎓','Rekap Bulanan Anak Magang','#3978d4',''],
+   ['rekap_p3k','🧑‍💼','Rekap Bulanan P3K','#c2410c',''],
    ['rekap_satpam','💂','Rekap Bulanan Satpam','#7c5cd6',''],
    ['harian_magang','🗓️','Rekap Harian Sebulan Anak Magang','#3978d4',''],
+   ['harian_p3k','🗓️','Rekap Harian Sebulan P3K','#c2410c',''],
    ['harian_satpam','🗓️','Rekap Harian Sebulan Satpam','#7c5cd6','']];
   echo '<div class="card"><h2>📥 Unduh Data Excel</h2><p class="mu" style="margin-top:0">Pilih bulan pada tiap kartu, lalu unduh. Keterlambatan yang sudah disetujui admin tidak dihitung.</p></div>';
   echo '<div class="pgrid" style="grid-template-columns:repeat(auto-fit,minmax(340px,1fr));margin-bottom:16px">';
@@ -379,29 +382,31 @@ if($page==='home'){
   $P=pengaturan();
   echo '<div class="setcol"><div class="card"><h2>⚙️ Pengaturan Waktu Presensi</h2><p class="mu" style="margin:0">Perubahan berlaku untuk presensi berikutnya. Data presensi yang sudah tercatat tidak berubah.</p></div>';
   echo '<div class="pgrid pg1">';
-  // anak magang: daftar sesi presensi + tambah / hapus
-  $pk=db()->query("SELECT a.sesi,COUNT(*) FROM absensi a JOIN users u ON u.id=a.user_id WHERE u.role='magang' AND a.sesi IS NOT NULL GROUP BY a.sesi")->fetchAll(PDO::FETCH_KEY_PAIR);   // jumlah catatan lama per sesi (untuk peringatan hapus)
-  echo '<div class="card" style="border-top:4px solid #3978d4"><h2>🎓 Jadwal Presensi Anak Magang <span class="mu">('.count(MAGANG).' sesi)</span></h2><form method="post">'.csrf().'<input type="hidden" name="aksi" value="magang_save"><button style="display:none" tabindex="-1" aria-hidden="true">Simpan</button><div class="tw"><table class="pt stk"><tr><th>Sesi</th><th>Hari biasa</th><th>Khusus Jumat</th><th></th></tr>';
-  foreach(MAGANG as $n=>[$j,$t]){$k=slugShift($n);$pakai=(int)($pk[$n]??0);$jf=MAGANG_JUMAT[$n]??'';
+  // jadwal presensi anak magang & P3K (masing-masing punya daftar sesi sendiri) + tambah / hapus
+  $pkr=[];foreach(db()->query("SELECT u.role,a.sesi,COUNT(*) n FROM absensi a JOIN users u ON u.id=a.user_id WHERE u.role IN('magang','p3k') AND a.sesi IS NOT NULL GROUP BY u.role,a.sesi")->fetchAll() as $z)$pkr[$z['role']][$z['sesi']]=(int)$z['n'];   // jumlah catatan lama per peran & sesi (untuk peringatan hapus)
+  foreach(['magang','p3k'] as $pr){$JD=jadwalRole($pr);$JJ=jumatRole($pr);$pk=$pkr[$pr]??[];$nm=$pr==='p3k'?'P3K':'Anak Magang';$wr=$pr==='p3k'?'#c2410c':'#3978d4';
+  $mirror=$pr==='p3k'&&empty(pengaturan()['p3k_terpisah']);
+  echo '<div class="card" style="border-top:4px solid '.$wr.'"><h2>'.ikonRole($pr).' Jadwal Presensi '.$nm.' <span class="mu">('.count($JD).' sesi)</span></h2>'.($mirror?'':'').'<form method="post">'.csrf().'<input type="hidden" name="aksi" value="magang_save"><input type="hidden" name="peran" value="'.$pr.'"><button style="display:none" tabindex="-1" aria-hidden="true">Simpan</button><div class="tw"><table class="pt stk"><tr><th>Sesi</th><th>Hari biasa</th><th>Khusus Jumat</th><th></th></tr>';
+  foreach($JD as $n=>[$j,$t]){$k=slugShift($n);$pakai=(int)($pk[$n]??0);$jf=$JJ[$n]??'';
     $cf='Hapus sesi '.lblSesi($n).'?'.($pakai?' '.$pakai.' catatan presensi lama pada sesi ini tetap tersimpan tetapi tidak lagi ditampilkan.':'');
     echo '<tr><td data-l="Sesi" style="vertical-align:middle"><b>'.ikonSesi($n).' '.e(lblSesi($n)).'</b><div class="mu">'.($t==='batas'?'Terlambat bila lewat jam ini':'Lebih awal bila sebelum jam ini').'</div></td>
      <td data-l="Hari biasa" style="vertical-align:middle"><input type="time" name="jam_'.$k.'" value="'.e($j).'" required></td>
      <td data-l="Jumat" style="vertical-align:middle"><div class="row nowrap jmt"><input type="time" name="jum_'.$k.'" value="'.e($jf).'" title="Kosongkan bila sama dengan hari biasa"><button type="button" class="g sm" title="Samakan dengan hari biasa" aria-label="Kosongkan jam Jumat" onclick="this.previousElementSibling.value=\'\'">✖</button></div></td>
-     <td data-l="" style="vertical-align:middle"><button class="no sm" name="hapus" value="'.e($n).'" formnovalidate'.(count(MAGANG)<=1?' disabled title="Minimal 1 sesi"':'').' onclick="return confirm(\''.e($cf).'\')">🗑️ Hapus</button></td></tr>';}
-  echo '</table></div><p class="mu">Setiap sesi tampil sebagai tombol presensi untuk anak magang, berurutan menurut jam. <b>Terlambat bila lewat jam ini</b>: presensi setelah jam tersebut dianggap terlambat (mis. Jam Masuk). <b>Lebih awal bila sebelum jam ini</b>: presensi sebelum jam tersebut dianggap lebih awal (mis. Jam Pulang). Keterlambatan / lebih awal wajib diberi keterangan oleh anak magang. <b>Khusus Jumat</b>: isi bila jam sesi pada hari Jumat berbeda (mis. jam pulang lebih awal); setiap hari Jumat sistem otomatis memakai jam ini, hari lain tetap memakai kolom <i>Hari biasa</i>. Kosongkan (tombol ✖) bila Jumat sama dengan hari biasa. Sesi yang dihapus tidak menghapus catatan presensi lama; catatan itu tetap tersimpan tetapi tidak lagi tampil di tabel.</p>
-   <button class="big">💾 Simpan Jadwal Anak Magang</button></form>
+     <td data-l="" style="vertical-align:middle"><button class="no sm" name="hapus" value="'.e($n).'" formnovalidate'.(count($JD)<=1?' disabled title="Minimal 1 sesi"':'').' onclick="return confirm(\''.e($cf).'\')">🗑️ Hapus</button></td></tr>';}
+  echo '</table></div>
+   <button class="big">💾 Simpan Jadwal '.$nm.'</button></form>
    <h3 class="sect" style="margin-top:22px">➕ Tambah Sesi Presensi</h3>
-   <form method="post">'.csrf().'<input type="hidden" name="aksi" value="magang_add"><div class="fgrid"><div><label>Nama sesi</label><input name="nama" maxlength="20" required placeholder="mis. Apel Pagi"></div>
+   <form method="post">'.csrf().'<input type="hidden" name="aksi" value="magang_add"><input type="hidden" name="peran" value="'.$pr.'"><div class="fgrid"><div><label>Nama sesi</label><input name="nama" maxlength="20" required placeholder="mis. Apel Pagi"></div>
    <div><label>Jam (hari biasa)</label><input type="time" name="jam" required></div>
    <div><label>Jam khusus Jumat <span class="mu">(opsional)</span></label><input type="time" name="jam_jumat"></div>
    <div><label>Aturan</label><select name="tipe">'.opt('batas','⏰ Terlambat bila lewat jam ini','batas').opt('min','🏃 Lebih awal bila sebelum jam ini','batas').'</select></div></div>
-   <button class="big">➕ Tambah Sesi</button></form></div>';
+   <button class="big">➕ Tambah Sesi</button></form></div>';}   // tutup foreach peran
   // satpam: daftar shift + tambah / hapus
   echo '<div class="card" style="border-top:4px solid #7c5cd6"><h2>💂 Jadwal Shift Satpam <span class="mu">('.count(SHIFT).' shift)</span></h2><form method="post">'.csrf().'<input type="hidden" name="aksi" value="shift_save"><div class="tw"><table class="pt"><tr><th>Shift</th><th>Jam Masuk</th><th>Jam Pulang</th><th></th></tr>';
   foreach(SHIFT as $n=>$v){$nm=substr($n,6);$k=slugShift($nm);
     echo '<tr><td style="vertical-align:middle"><b>'.$v[2].' '.e($n).'</b>'.(shiftLewatMalam($n)?'<div class="mu">melewati tengah malam</div>':'').'</td><td><input type="time" name="masuk_'.$k.'" value="'.e($v[0]).'" required></td><td><input type="time" name="pulang_'.$k.'" value="'.e($v[1]).'" required></td>
      <td style="vertical-align:middle"><button class="no sm" name="hapus" value="'.e($nm).'" formnovalidate onclick="return confirm(\'Hapus aturan '.e($n).'?\')">🗑️ Hapus</button></td></tr>';}
-  echo '</table></div><p class="mu">Jam Masuk = awal shift (datang setelahnya dianggap <b>terlambat</b>; boleh datang hingga '.(SHIFT_AWAL/60).' jam sebelumnya). Jam Pulang = akhir shift (pulang sebelumnya dianggap <b>pulang lebih awal</b>). Jam pulang lebih kecil dari jam masuk berarti shift melewati tengah malam. Shift yang sudah dipakai pada data presensi tidak bisa dihapus.</p>
+  echo '</table></div>
    <button class="big">💾 Simpan Jadwal Shift</button></form>
    <h3 class="sect" style="margin-top:22px">➕ Tambah Aturan Shift</h3>
    <form method="post">'.csrf().'<input type="hidden" name="aksi" value="shift_add"><div class="fgrid"><div><label>Nama shift</label><input name="nama" maxlength="20" required placeholder="mis. Siang"></div>
@@ -410,7 +415,7 @@ if($page==='home'){
   // radius
   echo '<div class="card" style="border-top:4px solid #e0892f"><h2>📍 Radius Absensi</h2><form method="post">'.csrf().'<input type="hidden" name="aksi" value="set_radius">
    <label>Jarak maksimal dari '.e(KANTOR['nama']).' (meter)</label><input type="number" name="radius" value="'.RADIUS_M.'" min="10" max="5000" step="1" required>
-   <p class="mu">Presensi di luar radius ini dicatat <b>Di Luar Lokasi</b> dan wajib diberi keterangan. Berlaku untuk anak magang dan satpam (10 – 5000 m).</p>
+   <p class="mu">Presensi di luar radius ini dicatat <b>Di Luar Lokasi</b> dan wajib diberi keterangan. Berlaku untuk anak magang, P3K dan satpam (10 – 5000 m).</p>
    <button class="big">💾 Simpan Radius</button></form></div>';
   echo '</div></div>';   // tutup .pgrid dan .setcol
 
@@ -420,17 +425,17 @@ if($page==='home'){
   echo '<div class="card"><h2>➕ Tambah Pengguna</h2><form method="post" autocomplete="off">'.csrf().'<input type="hidden" name="aksi" value="user_add"><div class="fgrid">
    <div><label>Nama</label><input name="nama" required maxlength="100"></div><div><label>Username</label><input name="username" required maxlength="50"></div>
    <div><label>Password (min. 6 karakter)</label><input name="password" required minlength="6"></div>
-   <div><label>Status</label><select name="role" data-role-toggle>'.opt('magang','🎓 Anak Magang','').opt('satpam','💂 Satpam','').opt('admin','🛡️ Admin','').'</select></div>
-   <div data-role="magang"><label>Jabatan Anak Magang</label><input name="jabatan" list="jbl" maxlength="60" required placeholder="Contoh: Asisten Pranata Komputer"></div></div>'.dlJabatan().'
+   <div><label>Status</label><select name="role" data-role-toggle>'.opt('magang','🎓 Anak Magang','').opt('p3k','🧑‍💼 P3K','').opt('satpam','💂 Satpam','').opt('admin','🛡️ Admin','').'</select></div>
+   <div data-role="magang,p3k"><label>Jabatan <span class="mu">(wajib untuk anak magang, opsional untuk P3K)</span></label><input name="jabatan" list="jbl" maxlength="60" data-req="magang" required placeholder="Contoh: Asisten Pranata Komputer"></div></div>'.dlJabatan().'
    <button class="big">Tambah Pengguna</button></form></div>';
-  $all=db()->query("SELECT * FROM users ORDER BY FIELD(role,'admin','magang','satpam'),nama")->fetchAll();
-  $RL=['admin'=>['🛡️','Admin','ok'],'magang'=>['🎓','Anak Magang','bl'],'satpam'=>['💂','Satpam','jb']];
+  $all=db()->query("SELECT * FROM users ORDER BY FIELD(role,'admin','magang','p3k','satpam'),nama")->fetchAll();
+  $RL=['admin'=>['🛡️','Admin','ok'],'magang'=>['🎓','Anak Magang','bl'],'p3k'=>['🧑‍💼','P3K','pk'],'satpam'=>['💂','Satpam','jb']];
   echo '<div class="card"><h2>👥 Daftar Pengguna <span class="mu">('.count($all).' akun)</span></h2>';
   echo '<div class="tw"><table class="rb stk"><tr><th>No</th><th>Nama</th><th>Username</th><th>Peran</th><th>Jabatan</th><th>Terlambat Bulan Ini</th><th></th></tr>';
   foreach($all as $n=>$x){$ro=$x['role'];$t=$rk[$x['id']]??null;$sendiri=(int)$x['id']===(int)$u['id'];
     echo '<tr><td data-l="No">'.($n+1).'</td><td data-l="Nama"><b>'.e($x['nama']).'</b>'.($sendiri?' <span class="mu">(Anda)</span>':'').'</td><td data-l="Username">@'.e($x['username']).'</td>'
       .'<td data-l="Peran"><span class="b '.$RL[$ro][2].'">'.$RL[$ro][0].' '.$RL[$ro][1].'</span></td>'
-      .'<td data-l="Jabatan">'.($ro==='magang'?chipJab($x['jabatan']):'<span class="mu">–</span>').'</td>'
+      .'<td data-l="Jabatan">'.(in_array($ro,ROLE_MAGANG,true)?chipJab($x['jabatan']):'<span class="mu">–</span>').'</td>'
       .'<td data-l="Terlambat">'.($t?'<span class="b '.($t['tp']?'no':'ok').'">'.$t['tp'].'×</span>':'<span class="mu">–</span>').'</td>'
       .'<td class="end"><div class="row nowrap" style="justify-content:flex-end"><a class="btn g sm" href="?page=uedit&id='.(int)$x['id'].'">✏️ Edit</a>'
       .($ro!=='admin'?'<a class="btn g sm" href="?page=detail&uid='.(int)$x['id'].'&r='.$ro.'">📊 Rekap</a>':'')
@@ -445,8 +450,8 @@ if($page==='home'){
     echo '<div class="card"><h2>✏️ Edit Pengguna</h2><form method="post" autocomplete="off">'.csrf().'<input type="hidden" name="id" value="'.$id.'"><div class="fgrid">
      <div><label>Nama</label><input name="nama" value="'.e($x['nama']).'" required maxlength="100"></div><div><label>Username</label><input name="username" value="'.e($x['username']).'" required maxlength="50"></div>
      <div><label>Password baru (kosongkan jika tidak diganti)</label><input name="password" minlength="6"></div>
-     <div><label>Status</label><select name="role" data-role-toggle>'.opt('magang','🎓 Anak Magang',$x['role']).opt('satpam','💂 Satpam',$x['role']).opt('admin','🛡️ Admin',$x['role']).'</select></div>
-     <div data-role="magang"><label>Jabatan Anak Magang</label><input name="jabatan" list="jbl" maxlength="60" value="'.e($x['jabatan']).'" placeholder="mis. Pengolahan Data"></div></div>'.dlJabatan().'
+     <div><label>Status</label><select name="role" data-role-toggle>'.opt('magang','🎓 Anak Magang',$x['role']).opt('p3k','🧑‍💼 P3K',$x['role']).opt('satpam','💂 Satpam',$x['role']).opt('admin','🛡️ Admin',$x['role']).'</select></div>
+     <div data-role="magang,p3k"><label>Jabatan</label><input name="jabatan" list="jbl" maxlength="60" value="'.e($x['jabatan']).'" placeholder="mis. Pengolahan Data"></div></div>'.dlJabatan().'
      <div class="row" style="margin-top:16px"><button name="aksi" value="user_save">💾 Simpan</button><a class="btn g" href="?page=pengguna">Batal</a></div></form></div>';}
 
 // ===================== EDIT PRESENSI =====================
@@ -458,11 +463,11 @@ if($page==='home'){
   $us=db()->query("SELECT id,nama,role FROM users WHERE role<>'admin' ORDER BY role,nama")->fetchAll();
   echo '<div class="card"><h2>'.($id?'✏️ Edit Presensi':'➕ Tambah Presensi Manual').'</h2><form method="post">'.csrf().'<input type="hidden" name="aksi" value="abs_save"><input type="hidden" name="id" value="'.$id.'">
    <label>Pengguna</label><select name="user_id">';
-  foreach($us as $x)echo opt($x['id'],e($x['nama']).' ('.($x['role']==='satpam'?'Satpam':'Magang').')',$r['user_id']);
+  foreach($us as $x)echo opt($x['id'],e($x['nama']).' ('.($x['role']==='satpam'?'Satpam':($x['role']==='p3k'?'P3K':'Magang')).')',$r['user_id']);
   echo '</select><div class="fgrid"><div><label>Tanggal</label><input type="date" name="tanggal" value="'.e($r['tanggal']).'" required></div><div><label>Jam (WIB)</label><input type="time" step="1" name="jam" value="'.e($r['jam']).'" required></div></div>
    <label>Keterangan</label><select name="jenis" id="jenis">'.opt('Hadir','✅ Hadir',$r['jenis']).opt('Tidak Hadir','❌ Tidak Hadir',$r['jenis']).opt('Izin','📝 Ijin',$r['jenis']).'</select>
-   <div data-j="Hadir"><label>Sesi</label><select name="sesi"><optgroup label="Anak Magang">';
-  foreach(SESI_MAGANG as $s)echo opt($s,lblSesi($s),$r['sesi']);
+   <div data-j="Hadir"><label>Sesi</label><select name="sesi"><optgroup label="Anak Magang / P3K">';
+  foreach(array_values(array_unique(array_merge(SESI_MAGANG,SESI_P3K))) as $s)echo opt($s,lblSesi($s),$r['sesi']);
   foreach(SESI_LAPORAN as $s)echo opt($s,$s.' (laporan)',$r['sesi']);
   echo '</optgroup><optgroup label="Satpam">';
   foreach(SESI_SATPAM as $s)echo opt($s,$s==='Pulang'?'Jam Pulang (Satpam)':$s,$r['sesi']);
