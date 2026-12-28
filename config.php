@@ -27,11 +27,12 @@ const PENGATURAN_DEFAULT=[
   'magang_keluar_istirahat'=>'12:00', // sebelum jam ini = keluar istirahat lebih awal
   'magang_masuk_istirahat'=>'13:00',  // lewat jam ini = terlambat masuk istirahat
   'magang_pulang'=>'16:00',           // sebelum jam ini = pulang lebih awal
-  'magang_sesi'=>'[]',               // anak magang: daftar sesi presensi [nama, jam, jenis, jam_jumat] (JSON; jam_jumat boleh kosong = sama dengan hari biasa) — bisa ditambah / dihapus admin. jenis: batas (terlambat bila lewat jam) | min (lebih awal bila sebelum jam)
+  'magang_sesi'=>'[]','p3k_sesi'=>'[]',               // anak magang: daftar sesi presensi [nama, jam, jenis, jam_jumat] (JSON; jam_jumat boleh kosong = sama dengan hari biasa) — bisa ditambah / dihapus admin. jenis: batas (terlambat bila lewat jam) | min (lebih awal bila sebelum jam)
   'shifts'=>'[]',                    // satpam: daftar shift [nama, jam masuk, jam pulang] (JSON) — bisa ditambah / dihapus admin
   'radius'=>'120'];                   // meter: di luar radius = Di Luar Lokasi (wajib laporan izin)
 const SHIFT_DEFAULT=[['Pagi','07:00','15:00'],['Sore','15:00','23:00'],['Malam','23:00','07:00']];   // dipakai bila admin belum mengatur shift
 const SHIFT_MAKS=8;   // jumlah shift maksimal
+const ROLE_MAGANG=['magang','p3k'];                                              // peran yang memakai jadwal & sesi presensi anak magang (P3K jamnya mengikuti anak magang)
 const SESI_MAGANG_MAKS=10;                                                      // jumlah sesi presensi anak magang maksimal
 const SHIFT_AWAL=120;                                                           // menit: satpam boleh absen sebelum jam mulai shift tanpa dianggap terlambat
 const SESI_LAPORAN=['Laporan Keluar','Laporan Masuk'];                            // izin keluar kantor di jam kerja (anak magang): boleh berkali-kali. Keluar = isi alasan + lokasi (perlu persetujuan admin); Masuk = cukup tekan tombol (tanpa form)
@@ -43,6 +44,7 @@ if(!function_exists('mb_substr')){function mb_substr($s,$a,$l=null){preg_match_a
 function db(){static $p;if(!$p){$p=new PDO('mysql:host='.DB_HOST.';dbname='.DB_NAME.';charset=utf8mb4',DB_USER,DB_PASS,[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_DEFAULT_FETCH_MODE=>PDO::FETCH_ASSOC]);skemaBaru($p);}return $p;}
 // Migrasi otomatis: tambah kolom jabatan (khusus anak magang) pada database lama
 function skemaBaru($p){try{if(!$p->query("SHOW COLUMNS FROM users LIKE 'jabatan'")->fetch())$p->exec('ALTER TABLE users ADD jabatan VARCHAR(60) NULL AFTER role');}catch(Throwable $x){}
+  try{$rl=$p->query("SHOW COLUMNS FROM users LIKE 'role'")->fetch();if($rl&&stripos((string)$rl['Type'],'p3k')===false)$p->exec("ALTER TABLE users MODIFY role ENUM('admin','magang','satpam','p3k') NOT NULL");}catch(Throwable $x){}   // tambah peran P3K pada database lama
   try{$p->exec('CREATE TABLE IF NOT EXISTS pengaturan(kunci VARCHAR(40) PRIMARY KEY, nilai TEXT NOT NULL)');
     if(stripos((string)$p->query("SHOW COLUMNS FROM pengaturan LIKE 'nilai'")->fetch()['Type'],'varchar')!==false)$p->exec('ALTER TABLE pengaturan MODIFY nilai TEXT NOT NULL');}catch(Throwable $x){}}
 function hurufAlasan($s){return mb_strlen(preg_replace('/\s+/u','',(string)$s));}   // jumlah karakter tanpa spasi
@@ -51,6 +53,8 @@ function cekTeks($s,$label,$wajib=true){$n=hurufAlasan($s);
   if($wajib&&$n<1)return $label.' wajib diisi.';
   if($n>MAKS_IZIN)return $label.' maksimal '.MAKS_IZIN.' karakter (spasi tidak dihitung). Saat ini '.$n.' karakter.';
   if(mb_strlen((string)$s)>MAKS_ALASAN)return $label.' terlalu panjang.';return '';}
+function namaRole($r){return['admin'=>'Administrator','satpam'=>'Satpam','magang'=>'Anak Magang','p3k'=>'P3K'][$r]??(string)$r;}
+function ikonRole($r){return['admin'=>'🛡️','satpam'=>'💂','magang'=>'🎓','p3k'=>'🧑‍💼'][$r]??'👤';}
 function jamOk($t){return(bool)preg_match('/^([01]\d|2[0-3]):[0-5]\d$/',(string)$t);}
 function namaShiftOk($n){return(bool)preg_match('/^(?=.*[A-Za-z0-9])[A-Za-z0-9 ]{1,20}$/',(string)$n);}
 function slugShift($n){return strtolower(preg_replace('/[^A-Za-z0-9]/','',(string)$n));}
@@ -74,11 +78,13 @@ function pengaturan(){static $c;if($c!==null)return $c;$c=PENGATURAN_DEFAULT;$c[
   try{$raw=db()->query('SELECT kunci,nilai FROM pengaturan')->fetchAll(PDO::FETCH_KEY_PAIR);}catch(Throwable $x){$raw=[];}   // database / tabel belum ada (mis. saat setup.php) => nilai awal
   foreach($raw as $k=>$v){
     if($k==='radius'){if(ctype_digit((string)$v)&&(int)$v>=10&&(int)$v<=5000)$c[$k]=(string)$v;}
-    elseif($k!=='shifts'&&$k!=='magang_sesi'&&isset(PENGATURAN_DEFAULT[$k])&&jamOk($v))$c[$k]=$v;}
+    elseif($k!=='shifts'&&$k!=='magang_sesi'&&$k!=='p3k_sesi'&&isset(PENGATURAN_DEFAULT[$k])&&jamOk($v))$c[$k]=$v;}
   $sm=[];   // sesi presensi anak magang; bila belum diatur, pakai 4 sesi bawaan dengan jam dari pengaturan lama
   if(isset($raw['magang_sesi']))$sm=bersihSesiMagang(json_decode($raw['magang_sesi'],true));
   if(!$sm)$sm=bersihSesiMagang([['Masuk Pagi',$c['magang_masuk'],'batas'],['Keluar Istirahat',$c['magang_keluar_istirahat'],'min'],['Masuk Siang',$c['magang_masuk_istirahat'],'batas'],['Pulang',$c['magang_pulang'],'min']]);
   $c['magang_sesi']=$sm;
+  $sp=[];if(isset($raw['p3k_sesi']))$sp=bersihSesiMagang(json_decode($raw['p3k_sesi'],true));   // sesi presensi P3K: daftar SENDIRI (jam boleh berbeda dari anak magang)
+  $c['p3k_terpisah']=(bool)$sp;$c['p3k_sesi']=$sp?:$sm;                                          // belum pernah diatur => sementara sama dengan anak magang
   $sf=[];
   if(isset($raw['shifts']))$sf=bersihShift(json_decode($raw['shifts'],true));
   elseif(isset($raw['shift_pagi_mulai'])||isset($raw['shift_sore_mulai'])||isset($raw['shift_malam_mulai'])){   // pengaturan versi lama (3 shift tetap)
@@ -98,10 +104,17 @@ $mj=[];foreach($P['magang_sesi'] as $z)if(($z[3]??'')!=='')$mj[$z[0]]=$z[3];   /
 define('MAGANG_JUMAT',$mj);
 define('MAGANG',$ms);                       // 'Masuk Pagi'=>[jam,'batas'|'min']  batas: lewat jam ini = terlambat | min: sebelum jam ini = lebih awal
 define('SESI_MAGANG',array_keys($ms));      // sesi presensi anak magang (urut jam)
+$ps=[];foreach($P['p3k_sesi'] as [$n,$j,$t])$ps[$n]=[$j,$t];
+$pj=[];foreach($P['p3k_sesi'] as $z)if(($z[3]??'')!=='')$pj[$z[0]]=$z[3];
+define('P3K_JUMAT',$pj);
+define('P3K_SESI',$ps);                     // jadwal P3K, bentuk sama dengan MAGANG
+define('SESI_P3K',array_keys($ps));         // sesi presensi P3K (urut jam)
+$tp=$ps;foreach($ms as $n=>$v)$tp[$n]=$v;   // jenis aturan per nama sesi (nama yang sama di magang & P3K wajib sejenis; dijaga saat admin menambah sesi)
+define('TIPE_SESI',array_map(fn($v)=>$v[1],$tp));
 $sh=[];foreach($P['shifts'] as [$n,$m,$p])$sh['Shift '.$n]=[$m,$p,ikonShift($n)];   // 'Shift Pagi'=>[masuk,pulang,ikon]
 define('SHIFT',$sh);
 define('SESI_SATPAM',array_merge(array_keys($sh),['Pulang']));
-define('SESI',array_merge(SESI_MAGANG,array_keys($sh),SESI_LAPORAN));          // semua sesi yang valid
+define('SESI',array_values(array_unique(array_merge(SESI_MAGANG,SESI_P3K,array_keys($sh),SESI_LAPORAN))));          // semua sesi yang valid
 define('RADIUS_M',(int)$P['radius']);
 function jarakM($a,$b,$c,$d){$r=6371000;$p=M_PI/180;$x=sin(($c-$a)*$p/2)**2+cos($a*$p)*cos($c*$p)*sin(($d-$b)*$p/2)**2;return 2*$r*asin(sqrt($x));}
 function luar($r){return(($r['jenis']??'')==='Hadir'&&!in_array($r['sesi']??'',SESI_LAPORAN,true)&&($r['lat']??'')!==''&&$r['lat']!==null&&jarakM((float)$r['lat'],(float)$r['lng'],KANTOR['lat'],KANTOR['lng'])>RADIUS_M);}
@@ -126,12 +139,12 @@ function telatUser($uid,$bln,$hanyaDitolak=false){
   $q->execute([$uid,$bln.'-01',date('Y-m-t',strtotime($bln.'-01'))]);return $q->fetchAll(PDO::FETCH_KEY_PAIR);}
 // Label sesi untuk tampilan
 function lblSesi($s){return['Masuk Pagi'=>'Jam Masuk','Keluar Istirahat'=>'Keluar Istirahat','Masuk Siang'=>'Masuk Istirahat','Pulang'=>'Jam Pulang'][$s]??(string)$s;}
-function ikonSesi($s){return['Masuk Pagi'=>'🏢','Keluar Istirahat'=>'🚶','Masuk Siang'=>'🍱','Pulang'=>'🏠','Laporan Keluar'=>'🚪','Laporan Masuk'=>'↩️'][$s]??((isset(MAGANG[$s])&&MAGANG[$s][1]==='min')?'🏃':'🕐');}
+function ikonSesi($s){return['Masuk Pagi'=>'🏢','Keluar Istirahat'=>'🚶','Masuk Siang'=>'🍱','Pulang'=>'🏠','Laporan Keluar'=>'🚪','Laporan Masuk'=>'↩️'][$s]??(((TIPE_SESI[$s]??'')==='min')?'🏃':'🕐');}
 // Label pelanggaran sesuai sesi
 function lblTelat($sesi){
   if(isset(SHIFT[$sesi]))return 'Terlambat '.$sesi;
   $b=['Masuk Pagi'=>['batas','Terlambat Masuk'],'Masuk Siang'=>['batas','Terlambat Masuk Istirahat'],'Keluar Istirahat'=>['min','Keluar Awal'],'Pulang'=>['min','Pulang Awal']];
-  if(isset(MAGANG[$sesi])){$t=MAGANG[$sesi][1];   // anak magang: sesi bawaan memakai istilah lama, sesi tambahan mengikuti namanya
+  if(isset(TIPE_SESI[$sesi])){$t=TIPE_SESI[$sesi];   // anak magang: sesi bawaan memakai istilah lama, sesi tambahan mengikuti namanya
     if(isset($b[$sesi])&&$b[$sesi][0]===$t)return $b[$sesi][1];
     return $t==='batas'?'Terlambat '.$sesi:$sesi.' Lebih Awal';}
   return isset($b[$sesi])?$b[$sesi][1]:'Terlambat';}
@@ -140,15 +153,18 @@ function kolTelat($s){$m=['Terlambat Masuk'=>'Terlambat Jam Masuk','Keluar Awal'
 // Hari Jumat? ($tgl 'Y-m-d'; kosong = hari ini)
 function hariJumat($tgl=null){return date('N',strtotime($tgl?:date('Y-m-d')))==5;}
 // Jam sebuah sesi anak magang pada tanggal tertentu: hari Jumat memakai jam khusus bila diatur
-function jamSesi($sesi,$tgl=null){
-  if(!isset(MAGANG[$sesi]))return '';
-  return (hariJumat($tgl)&&isset(MAGANG_JUMAT[$sesi]))?MAGANG_JUMAT[$sesi]:MAGANG[$sesi][0];}
+function jadwalRole($role){return $role==='p3k'?P3K_SESI:MAGANG;}     // jadwal sesi sesuai peran: p3k = jadwal sendiri, selain itu anak magang
+function jumatRole($role){return $role==='p3k'?P3K_JUMAT:MAGANG_JUMAT;}
+function sesiRole($role){return $role==='p3k'?SESI_P3K:SESI_MAGANG;}
+function jamSesi($sesi,$tgl=null,$role='magang'){
+  $j=jadwalRole($role);if(!isset($j[$sesi]))return '';$jm=jumatRole($role);
+  return (hariJumat($tgl)&&isset($jm[$sesi]))?$jm[$sesi]:$j[$sesi][0];}
 function mnt($hm){return (int)substr($hm,0,2)*60+(int)substr($hm,3,2);}
 // Aturan waktu sebuah sesi => [jenis, nilai]. $sh = shift yang diambil satpam (untuk Pulang)
-function aturan($sesi,$sh=null,$tgl=null){
+function aturan($sesi,$sh=null,$tgl=null,$role='magang'){
   if(isset(SHIFT[$sesi]))return['shiftin',SHIFT[$sesi][0]];
   if($sesi==='Pulang'&&$sh&&isset(SHIFT[$sh]))return['shiftout',SHIFT[$sh][0].'|'.SHIFT[$sh][1]];   // mulai|selesai shift
-  if(isset(MAGANG[$sesi]))return[MAGANG[$sesi][1],jamSesi($sesi,$tgl)];   // anak magang: [jenis, jam] (jam khusus bila hari Jumat)
+  $jr=jadwalRole($role);if(isset($jr[$sesi]))return[$jr[$sesi][1],jamSesi($sesi,$tgl,$role)];   // anak magang: [jenis, jam] (jam khusus bila hari Jumat)
   return['min','00:00'];}
 function telatKind($k,$v,$hm){
   if($k==='batas')return $hm>$v; if($k==='min')return $hm<$v;
@@ -161,7 +177,7 @@ function telatKind($k,$v,$hm){
 function hitungTelat($uid,$role,$sesi,$tgl,$jam){
   $sh=null;
   if($role==='satpam'&&$sesi==='Pulang'){$q=db()->prepare("SELECT sesi FROM absensi WHERE user_id=? AND tanggal=? AND sesi LIKE 'Shift %' ORDER BY jam LIMIT 1");$q->execute([$uid,$tgl]);$sh=$q->fetchColumn();if(!$sh)return 0;}
-  [$k,$v]=aturan($sesi,$sh,$tgl);return telatKind($k,$v,substr($jam,0,5))?1:0;}
+  [$k,$v]=aturan($sesi,$sh,$tgl,$role);return telatKind($k,$v,substr($jam,0,5))?1:0;}
 // Tanggal kerja: satpam shift malam yang pulang dini hari masih tercatat di tanggal shift dimulai
 function tglKerja($u){
   if(($u['role']??'')==='satpam'){$y=date('Y-m-d',strtotime('-1 day'));$now=date('H:i');
@@ -206,7 +222,7 @@ function geserBulan($ym,$d){return date('Y-m',strtotime($ym.'-01 '.($d>0?'+':'')
 function rekapBulan($ym,$role=null,$uid=null){
   $w="role<>'admin'";$p=[];
   if($role){$w.=' AND role=?';$p[]=$role;} if($uid){$w.=' AND id=?';$p[]=(int)$uid;}
-  $s=db()->prepare("SELECT id,nama,username,role,jabatan FROM users WHERE $w ORDER BY FIELD(role,'satpam','magang'),nama");$s->execute($p);
+  $s=db()->prepare("SELECT id,nama,username,role,jabatan FROM users WHERE $w ORDER BY FIELD(role,'satpam','magang','p3k'),nama");$s->execute($p);
   $o=[];foreach($s->fetchAll() as $u)$o[$u['id']]=$u+['hadir'=>0,'izin'=>0,'tidak'=>0,'tp'=>0,'lu'=>0,'per'=>[]];   // tp=terlambat masuk (shift satpam / sesi magang berjenis batas), lu=di luar lokasi, per[sesi]=jumlah terlambat / lebih awal pada tiap sesi
   if(!$o)return $o;
   $in=implode(',',array_map('intval',array_keys($o)));
@@ -218,7 +234,7 @@ function rekapBulan($ym,$role=null,$uid=null){
     if($k==='hadir'||$k==='telat'||$k==='luar')$o[$id]['hadir']++;elseif($k==='izin')$o[$id]['izin']++;elseif($k==='tidak')$o[$id]['tidak']++;
     foreach($rs as $r)if($r['jenis']==='Hadir'&&$r['approval']!=='approved'){
       if($r['telat']){$sk=(string)$r['sesi'];$o[$id]['per'][$sk]=($o[$id]['per'][$sk]??0)+1;
-        if(isset(SHIFT[$sk])||(isset(MAGANG[$sk])&&MAGANG[$sk][1]==='batas'))$o[$id]['tp']++;}
+        if(isset(SHIFT[$sk])||((TIPE_SESI[$sk]??'')==='batas'))$o[$id]['tp']++;}
       if(luar($r))$o[$id]['lu']++;}
   }
   return $o;
@@ -230,7 +246,7 @@ function totalRekap($rb){$t=['hadir'=>0,'izin'=>0,'tidak'=>0,'tp'=>0,'lu'=>0,'pe
 function kotakBulan($s,$role=null){
   $k=[['✅',$s['hadir'],'Hadir'],['📝',$s['izin'],'Izin'],['❌',$s['tidak'],'Tidak Hadir']];
   if($role==='satpam')$k[]=['⏰',$s['tp'],'Terlambat Masuk'];
-  else foreach(MAGANG as $n=>[$j,$t])$k[]=[$t==='batas'?'⏰':'🏃',(int)($s['per'][$n]??0),kolTelat($n)];   // satu kotak per sesi anak magang
+  else foreach(jadwalRole($role) as $n=>[$j,$t])$k[]=[$t==='batas'?'⏰':'🏃',(int)($s['per'][$n]??0),kolTelat($n)];   // satu kotak per sesi anak magang
   $k[]=['📍',$s['lu'],'Di Luar Lokasi'];
   echo '<div class="stats">';foreach($k as [$i,$n,$l])echo "<div><i>$i</i><b>$n</b>$l</div>";echo '</div>';}
 function navBulan($bln,$extra=[]){
@@ -278,7 +294,7 @@ function linkPeta($r){return $r['lat']?' <a class="act" target="_blank" title="L
 function selJam($rs,$sesi,$adm=false){
   foreach($rs as $r)if($r['jenis']==='Hadir'&&$r['sesi']===$sesi){
     $c=status($r)[1];$h='<b class="'.$c.'">'.substr($r['jam'],0,5).'</b>'.linkPeta($r);
-    if($r['approval']!=='approved'&&($r['telat']||luar($r)))$h.=' <span class="mu">'.($r['telat']?($sesi==='Pulang'||(isset(MAGANG[$sesi])&&MAGANG[$sesi][1]==='min')?'awal':'telat'):'').($r['telat']&&luar($r)?' · ':'').(luar($r)?'luar':'').'</span>';
+    if($r['approval']!=='approved'&&($r['telat']||luar($r)))$h.=' <span class="mu">'.($r['telat']?($sesi==='Pulang'||((TIPE_SESI[$sesi]??'')==='min')?'awal':'telat'):'').($r['telat']&&luar($r)?' · ':'').(luar($r)?'luar':'').'</span>';
     if($adm)$h.=' <a class="act" title="Edit" href="?page=edit&id='.(int)$r['id'].'">✏️</a>';
     return $h;}
   return '<span class="mu">–</span>';}
@@ -302,12 +318,12 @@ function selPengajuan($rs){
 function riwayatHarian($rows,$role,$adm=false){
   if(!$rows){echo '<div class="empty"><div class="mas">📭</div><p class="mu">Belum ada riwayat pada bulan ini.</p></div>';return;}
   $g=[];foreach($rows as $r)$g[$r['tanggal']][]=$r;krsort($g);$sat=$role==='satpam';
-  echo '<div class="tw"><table class="rw'.($adm&&$role!=='magang'?' stk':'').'"><tr><th>Tanggal</th><th>Status</th>'.($sat?'<th>Jam Masuk (Shift)</th><th>Jam Pulang</th>':implode('',array_map(fn($z)=>'<th>'.e(lblSesi($z)).'</th>',SESI_MAGANG)).'<th>Laporan Keluar / Masuk</th>').'<th>Hasil Pengajuan</th></tr>';
+  echo '<div class="tw"><table class="rw'.($adm&&$role==='satpam'?' stk':'').'"><tr><th>Tanggal</th><th>Status</th>'.($sat?'<th>Jam Masuk (Shift)</th><th>Jam Pulang</th>':implode('',array_map(fn($z)=>'<th>'.e(lblSesi($z)).'</th>',sesiRole($role))).'<th>Laporan Keluar / Masuk</th>').'<th>Hasil Pengajuan</th></tr>';
   foreach($g as $tg=>$rs){usort($rs,fn($a,$b)=>strcmp($a['jam'],$b['jam']));[$st,$c,$i]=harian($rs);
     $izn=array_values(array_filter($rs,fn($r)=>$r['jenis']!=='Hadir'));
     echo '<tr><td data-l="Tanggal"><b>'.tglId($tg).'</b></td><td data-l="Status"><span class="b '.$c.'">'.$i.' '.e($st).'</span>'.($adm&&$izn?' <a class="act" href="?page=edit&id='.(int)$izn[0]['id'].'">✏️</a>':'').'</td>';
     if($sat)echo '<td data-l="Jam Masuk">'.selShift($rs,$adm).'</td><td data-l="Jam Pulang">'.selJam($rs,'Pulang',$adm).'</td>';
-    else{foreach(SESI_MAGANG as $z)echo '<td data-l="'.e(lblSesi($z)).'">'.selJam($rs,$z,$adm).'</td>';echo '<td data-l="Laporan">'.selLaporan($rs,$adm).'</td>';}
+    else{foreach(sesiRole($role) as $z)echo '<td data-l="'.e(lblSesi($z)).'">'.selJam($rs,$z,$adm).'</td>';echo '<td data-l="Laporan">'.selLaporan($rs,$adm).'</td>';}
     echo '<td data-l="Pengajuan">'.selPengajuan($rs).'</td></tr>';}
   echo '</table></div>';}
 function navTanggal($tg,$kunci,$extra=[]){   // navigasi per hari
