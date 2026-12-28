@@ -1,11 +1,12 @@
 <?php
 // Unduh data presensi bulanan (Excel .xlsx). Hanya untuk admin. Setiap unduhan = 1 file dengan 1 sheet:
 //   rekap_magang  : rekap bulanan anak magang          harian_magang : rekap harian sebulan anak magang
+//   rekap_p3k     : rekap bulanan P3K (sesi = anak magang) harian_p3k : rekap harian sebulan P3K
 //   rekap_satpam  : rekap bulanan satpam (per shift)   harian_satpam : rekap harian sebulan satpam
 require 'config.php'; require 'xlsx.php'; $u=auth('admin');
 
-$JENIS=['rekap_magang'=>['magang','Rekap Magang','rekap-bulanan-magang'],'rekap_satpam'=>['satpam','Rekap Satpam','rekap-bulanan-satpam'],
-        'harian_magang'=>['magang','Harian Magang','rekap-harian-magang'],'harian_satpam'=>['satpam','Harian Satpam','rekap-harian-satpam']];
+$JENIS=['rekap_magang'=>['magang','Rekap Magang','rekap-bulanan-magang'],'rekap_p3k'=>['p3k','Rekap P3K','rekap-bulanan-p3k'],'rekap_satpam'=>['satpam','Rekap Satpam','rekap-bulanan-satpam'],
+        'harian_magang'=>['magang','Harian Magang','rekap-harian-magang'],'harian_p3k'=>['p3k','Harian P3K','rekap-harian-p3k'],'harian_satpam'=>['satpam','Harian Satpam','rekap-harian-satpam']];
 $jenis=$_GET['jenis']??'';
 if(!isset($JENIS[$jenis])){http_response_code(400);exit('Jenis unduhan tidak valid.');}
 [$role,$namaSheet,$namaFile]=$JENIS[$jenis];
@@ -38,16 +39,16 @@ $ketr=function($rs,$tgl=false)use($laporan){return implode("\n",array_values(arr
 $urut=function($per)use($user){uksort($per,fn($a,$b)=>strcasecmp($user[$a]['nama'],$user[$b]['nama']));return $per;};   // urut nama dalam satu tanggal
 $K=fn($t)=>['v'=>$t,'st'=>'wrap'];
 
-if($jenis==='rekap_magang'){
+if(in_array($jenis,['rekap_magang','rekap_p3k'],true)){
   // Hadir/Ijin/Tidak Hadir per HARI; keterlambatan per kejadian (yang sudah disetujui admin tidak dihitung). Kolom per sesi mengikuti Pengaturan.
   $judulTotal=function($n,$t){$b=['Masuk Pagi'=>['batas','Total Keterlambatan Jam Masuk'],'Keluar Istirahat'=>['min','Total Keluar Lebih Awal Jam Istirahat'],'Masuk Siang'=>['batas','Total Keterlambatan Masuk Jam Istirahat'],'Pulang'=>['min','Total Pulang Lebih Awal']];
     if(isset($b[$n])&&$b[$n][0]===$t)return $b[$n][1];return $t==='batas'?'Total Keterlambatan '.$n:'Total '.$n.' Lebih Awal';};
   $hd=['Nama','Jabatan','Hadir','Ijin','Tidak Hadir'];$lb=[28,24,9,9,13];
-  foreach(MAGANG as $n=>[$j,$t]){$hd[]=$judulTotal($n,$t);$lb[]=22;}
+  foreach(jadwalRole($role) as $n=>[$j,$t]){$hd[]=$judulTotal($n,$t);$lb[]=22;}
   $hd[]='Total Di Luar Lokasi';$lb[]=16;
   $rows=[$hd];
-  foreach(rekapBulan($bln,'magang') as $x){$r=[$x['nama'],(string)$x['jabatan'],$x['hadir'],$x['izin'],$x['tidak']];
-    foreach(MAGANG as $n=>$_)$r[]=(int)($x['per'][$n]??0);
+  foreach(rekapBulan($bln,$role) as $x){$r=[$x['nama'],(string)$x['jabatan'],$x['hadir'],$x['izin'],$x['tidak']];
+    foreach(jadwalRole($role) as $n=>$_)$r[]=(int)($x['per'][$n]??0);
     $r[]=$x['lu'];$rows[]=$r;}
   $sheet=['nama'=>$namaSheet,'lebar'=>$lb,'baris'=>$rows];
 
@@ -67,12 +68,12 @@ if($jenis==='rekap_magang'){
     foreach($bar as $b)$rows[]=$b;}
   $sheet=['nama'=>$namaSheet,'lebar'=>[28,16,28,22,18],'baris'=>$rows];
 
-}elseif($jenis==='harian_magang'){
+}elseif(in_array($jenis,['harian_magang','harian_p3k'],true)){
   // Urutan kolom: Tanggal, Nama, Jabatan, Kehadiran, Jam Masuk, Jam Pulang, Jam Keluar Istirahat, Jam Masuk Istirahat, (sesi tambahan bila ada),
   //               Jam Laporan Keluar, Jam Laporan Masuk, Keterangan Hasil Laporan (Ijin / Keterlambatan), Laporan Keluar di Jam Kerja
   $jd=['Masuk Pagi'=>'Jam Masuk','Pulang'=>'Jam Pulang','Keluar Istirahat'=>'Jam Keluar Istirahat','Masuk Siang'=>'Jam Masuk Istirahat'];
-  $dasar=array_values(array_filter(array_keys($jd),fn($n)=>isset(MAGANG[$n])));
-  $sesiUrut=array_merge($dasar,array_values(array_diff(SESI_MAGANG,$dasar)));
+  $dasar=array_values(array_filter(array_keys($jd),fn($n)=>isset(jadwalRole($role)[$n])));
+  $sesiUrut=array_merge($dasar,array_values(array_diff(sesiRole($role),$dasar)));
   $hd=['Tanggal','Nama','Jabatan','Kehadiran'];$lb=[12,26,22,14];
   foreach($sesiUrut as $n){$hd[]=$jd[$n]??('Jam '.$n);$lb[]=16;}
   $hd[]='Jam Laporan Keluar';$lb[]=18;$hd[]='Jam Laporan Masuk';$lb[]=18;

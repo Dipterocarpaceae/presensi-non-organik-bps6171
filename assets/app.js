@@ -72,7 +72,7 @@ document.querySelectorAll('.toast').forEach(t=>setTimeout(()=>t.remove(),3500));
 
 // ===== Form pengguna: tampilkan isian khusus sesuai status (mis. Jabatan untuk anak magang) =====
 document.querySelectorAll('select[data-role-toggle]').forEach(sel=>{
-  const f=()=>document.querySelectorAll('[data-role]').forEach(x=>{const on=x.dataset.role.split(',').includes(sel.value);x.hidden=!on;x.querySelectorAll('input,select').forEach(i=>i.disabled=!on)});
+  const f=()=>document.querySelectorAll('[data-role]').forEach(x=>{const on=x.dataset.role.split(',').includes(sel.value);x.hidden=!on;x.querySelectorAll('input,select').forEach(i=>{i.disabled=!on;if(i.dataset.req)i.required=on&&i.dataset.req.split(',').includes(sel.value)})});
   sel.onchange=f;f();
 });
 // ===== Sinkron otomatis: bila data berubah (admin setujui/tolak/ubah/hapus, atau user menyimpan) halaman dimuat ulang =====
